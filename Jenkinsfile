@@ -18,16 +18,23 @@ pipeline {
                 sh 'test "$(git rev-parse HEAD)" = "$(git rev-parse refs/remotes/origin/main)"'
             }
         }
+        stage('Deployment preflight') {
+            steps {
+                sh 'python3 scripts/deploy_pi.py --check'
+            }
+        }
         stage('Verify') {
             steps {
                 sh '''
                     set -eu
+                    export PATH="/home/vault-ci/.cargo/bin:$PATH"
                     python3 scripts/verify_vendor.py
                     npm --prefix client ci --ignore-scripts
                     npm --prefix client audit --audit-level=low
                     npm --prefix client test
                     npm --prefix client run build
                     cargo +stable fmt --all -- --check
+                    cargo +stable check --locked --features sqlx/mysql --lib
                     cargo +stable clippy --locked --all-targets -- -D warnings
                     cargo +stable test --locked --all-targets
                     cargo +stable audit

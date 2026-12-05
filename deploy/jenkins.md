@@ -4,6 +4,8 @@ The root `Jenkinsfile` checks `main` approximately every two minutes, verifies t
 
 ## One-time Pi agent setup
 
+If the `vault-ci` account and tools were already prepared, preserve them and continue with the trusted CA and Jenkins configuration below. The source checkout can remain in `/home/pi/private-passwort-manager`; Jenkins uses its own workspace.
+
 Keep the existing Jenkins controller container. Configure a dedicated **host agent** on the Pi, using Jenkins' SSH Build Agents plugin. This avoids installing Docker and build tools inside the controller or mounting the Docker socket into it. Jenkins must be able to SSH to the Pi host from its container.
 
 Create a dedicated account and workspace on the Pi:
@@ -32,6 +34,52 @@ In **Manage Jenkins → Nodes → New Node**, create a permanent agent:
 
 Install the matching public SSH key in `/home/vault-ci/.ssh/authorized_keys` (directory mode 0700, file mode 0600, owned by `vault-ci`). Keep the private key in Jenkins credentials. Do not disable host-key verification. Set the controller's built-in executor count to zero.
 
+## Pin the existing HTTPS CA and check configuration
+
+The deployment now requires `/opt/private-vault/root.crt`, installed once before deployment. Use the existing public CA certificate already trusted by your Mac/browser. For example, from a trusted SSH session on the Pi:
+
+```sh
+vault_ca_file=$(mktemp)
+sudo docker exec private-vault-proxy-1 cat /data/caddy/pki/authorities/local/root.crt > "$vault_ca_file"
+openssl x509 -in "$vault_ca_file" -noout -fingerprint -sha256
+```
+
+Compare this fingerprint with `openssl x509 -in "$HOME/PrivateVaultCertificates/pi-root.crt" -noout -fingerprint -sha256` on the Mac. Once they match, install the public certificate on the Pi:
+
+```sh
+sudo install -o root -g vault-ci -m 0640 "$vault_ca_file" /opt/private-vault/root.crt
+```
+
+Do not install private CA keys or automatically replace this certificate during deployment. A deliberate CA rotation needs separate verification.
+
+From the updated source checkout on the Pi, run the preflight as the deployment account. Substitute your checkout path if different:
+
+```sh
+sudo -u vault-ci sh -c 'cd /var/lib/private-vault-ci && test -r /opt/private-vault/root.crt'
+```
+
+The Jenkins pipeline runs `python3 scripts/deploy_pi.py --check` from its own checkout before tests. You can also run that command as `vault-ci` from a readable copy of the repository. It validates Compose configuration, explicit private/loopback IPv4 publication, and digest-pinned base images without building or stopping services. Keep the existing firewall installed; a private binding alone does not enforce source restrictions.
+
+## Secure Jenkins access and GitHub permissions
+
+Use a trusted HTTPS endpoint or an SSH tunnel when entering Jenkins credentials. For the existing private-IP HTTP publication, run on your Mac (substitute your Pi address):
+
+```sh
+ssh -N -L 127.0.0.1:18080:192.168.50.10:8080 pi@192.168.50.10
+```
+
+Keep it running and open `http://127.0.0.1:18080`. Verify the SSH host key as usual. This encrypts your administrative session; it does not change or disable the original LAN HTTP listener. Restrict that listener separately or put it behind authenticated-network access and HTTPS. Do not expose Jenkins to the internet or disable CSRF protection. Require login, disable anonymous access, restrict job configuration/credential access to administrators, and keep Jenkins and plugins updated. The Docker-enabled agent shares the controller's host, so compromise of a trusted deployment build can also compromise Jenkins on that host.
+
+On GitHub, protect `main` using an active branch ruleset or branch protection, where your account plan supports it:
+
+- Require a pull request and successful `verify` and `container-recovery` checks from the existing GitHub Actions workflow. Select the actual check names shown by GitHub after a run and their GitHub Actions source where available.
+- Require the branch to be up to date before merging; block force pushes and deletion. Avoid routine administrator bypasses.
+- Require an independent approval when another trusted maintainer is available. A solo maintainer cannot approve their own PR; still use PRs and required checks.
+
+Do not put a GitHub Actions self-hosted runner on the vault Pi for pull requests. GitHub Actions keeps its hosted runners; only the trusted `main` Jenkins job gets deployment access.
+
+For checkout of a private repository, prefer an HTTPS repository URL and a dedicated expiring fine-grained GitHub token limited to this one repository, with **Contents: read-only** (Metadata read is implicit). Store it as a Jenkins username/password credential, using the token as the password; select it in the SCM configuration. Do not put it in the repository URL, Jenkinsfile, shell environment, or Pi `.env.pi`. The agent-launch SSH key is a separate credential. No GitHub write permission or GitHub-to-Pi deployment secret is required.
+
 **Trust boundary:** Docker group access is effectively Pi root access. Anyone who can modify the Jenkinsfile, deployment script, or trusted `main` code can control this host and its vault volumes. Restrict repository writes and Jenkins job configuration; protect `main`. Never run pull requests, forks, or unrelated jobs on this agent. A label is scheduling configuration, not an authorization boundary. Restrict which Jenkins users can create/configure jobs; use a separate agent/host for untrusted builds.
 
 ## Create the Jenkins job
@@ -50,7 +98,7 @@ The job runs client tests/build and npm audit, vendored-source verification, Rus
 
 Before the first rollout, verify a fresh **off-Pi encrypted backup** using the existing Mac collector and recovery procedure. Keep this backup process running independently of Jenkins. No production database or private CA is copied into build artifacts.
 
-Images are tagged with the full Git commit. Both images build before stopping the API. The script stops the API, runs migrations under its exclusive database lock, recreates services, and checks `/health` using Caddy's existing public CA certificate and hostname verification. It never deletes volumes, runs `init`/`recover`, or prunes images. API sessions expire on restart; a brief outage is expected. The host-side HTTPS check does not replace a LAN/VPN check from a client.
+Images are tagged with the full Git commit. Both images build before stopping the API. The script stops the API, runs migrations under its exclusive database lock, recreates services, and checks `/health` using the independently provisioned `/opt/private-vault/root.crt` and hostname verification. It never deletes volumes, runs `init`/`recover`, or prunes images. API sessions expire on restart; a brief outage is expected. The host-side HTTPS check does not replace a LAN/VPN check from a client.
 
 If build or tests fail, running containers are untouched. If migration fails, the API stays stopped and Jenkins fails. If startup/HTTPS fails, Jenkins fails and services may be partially running. Do not blindly retry destructive recovery commands or automatically roll back an image across schema changes. Review the failed stage and container status privately, fix forward, or restore a verified backup using the recovery guide. The deployment is not atomic across services.
 
@@ -58,4 +106,4 @@ For a compatible-schema manual image rollback, use your existing `vault_pi` comm
 
 Local tests mock Docker commands to verify deployment ordering and failure handling. Actual Jenkins execution, ARM64 builds, migrations against your live data, and Pi networking require validation on your installation.
 
-References: [Jenkins Pipeline syntax](https://www.jenkins.io/doc/book/pipeline/syntax/), [Compose up](https://docs.docker.com/reference/cli/docker/compose/up/).
+References: [Jenkins Pipeline syntax](https://www.jenkins.io/doc/book/pipeline/syntax/), [Jenkins build security](https://www.jenkins.io/doc/book/security/securing-builds/), [GitHub rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets), [Compose up](https://docs.docker.com/reference/cli/docker/compose/up/).
