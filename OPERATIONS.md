@@ -8,7 +8,8 @@ Open **https://vault.home.arpa/** on your home network. Example server: **192.16
 
 | Location | What it contains |
 | --- | --- |
-| Pi: `/opt/private-vault/` | Application repository; `.env.pi` selects hostname, LAN binding, and images |
+| Pi: `/opt/private-vault/` | Host configuration `.env.pi`, trusted public CA `root.crt`, and deployment lock |
+| Pi: `/var/lib/private-vault-ci/releases/` | Private release records and runtime Compose snapshots; independent of Jenkins checkout cleanup |
 | Mac: `~/Projects/private-vault/` | Repository, client build, tests, and backup tools |
 | Pi Docker volume: `private-vault_vault_data` | Database, mounted inside the API at `/data/vault.sqlite` |
 | Pi volumes: `private-vault_caddy_data`, `private-vault_caddy_config` | HTTPS certificate authority and proxy state |
@@ -21,26 +22,26 @@ The age recovery passphrase decrypts backups. The **vault master password** decr
 
 ## Everyday commands
 
-For automatic deployment of `main` using the existing Jenkins controller, follow [Jenkins setup](deploy/jenkins.md). Provision the existing trusted public HTTPS CA at `/opt/private-vault/root.crt` before the first pipeline run. The dedicated Pi agent validates configuration, tests and builds before stopping the API, migrates while stopped, then recreates both containers and verifies HTTPS against that CA. Named volumes are preserved. Protect GitHub `main` with required checks and keep Jenkins administration private. After deployment, update `.env.pi` image tags to the successful commit before using manual `up` commands. Jenkins/Pi execution remains to be verified on the installation.
+For automatic deployment of `main` using the existing Jenkins controller, follow [Jenkins setup](deploy/jenkins.md). Provision the existing trusted public HTTPS CA at `/opt/private-vault/root.crt` before the first pipeline run. The dedicated Pi agent validates configuration, tests and builds before stopping the API, migrates while stopped, then recreates both containers and verifies HTTPS against that CA. Named volumes are preserved. Protect GitHub `main` with required checks and keep Jenkins administration private. The owner verified automatic deployment after a merge to `main`, plus browser login/unlock/decryption, on December 6, 2026. Release tracking below is a subsequent change and still requires its first Pi deployment.
 
-**Pi:** run from the repository; define this shortcut in each new terminal:
+**Pi:** pull the current repository and define this shortcut in each new terminal. Your source checkout may remain under `/home/pi`; it is separate from `/opt/private-vault` configuration:
 
 ```sh
-cd /opt/private-vault
+cd /home/pi/private-passwort-manager
 vault_pi() {
-  sudo docker compose --env-file .env.pi -p private-vault \
-    -f compose.yaml -f deploy/compose.pi.yaml "$@"
+  sudo python3 scripts/deploy_pi.py --manage "$@"
 }
+vault_pi status
 vault_pi ps
-vault_pi logs --tail 50 api proxy
+vault_pi logs
 ```
 
 Other useful commands:
 
 ```sh
-vault_pi stop api proxy                          # Stop the vault
-vault_pi up -d --no-build --pull never            # Start it
-vault_pi restart api                             # Restart API; sessions expire
+vault_pi stop                                    # Stop API and proxy
+vault_pi start                                   # Recreate using the recorded image IDs; no build/pull
+vault_pi restart                                 # Restart both services; sessions expire
 sudo systemctl is-active private-vault-firewall.service
 sudo iptables -vnL PV_PI_HTTPS                    # LAN allow/drop counters
 sudo docker exec private-vault-api-1 cat /sys/fs/cgroup/memory.max
@@ -48,6 +49,10 @@ sudo docker exec private-vault-proxy-1 cat /sys/fs/cgroup/memory.max
 ```
 
 Memory ceilings should be `268435456` (API, 256 MiB) and `201326592` (proxy, 192 MiB). Firewall settings are in root-owned `/etc/private-vault/firewall.conf`. Pi boot settings are in `/boot/firmware/cmdline.txt`: keep one line and retain `cgroup_enable=memory`.
+
+The helper takes one action (`status`, `ps`, `logs`, `start`, `stop`, or `restart`), with no extra Compose options. It shares the deployment lock and uses saved configuration with exact local image IDs, independent of stale `.env.pi` image tags and checkout changes. Use this helper instead of old `vault_pi up` shortcuts. It becomes usable after the first successful tracked deployment; the next success retains that release as `previous`. Existing deployments are not retroactively recorded. After manual start/restart, verify HTTPS and browser access again.
+
+`status` shows `current`, `previous`, and `pending`. If `pending` is present, deployment may have changed the schema or left services partially running: `status`, `ps`, and `logs` remain available, but manual start/stop/restart is blocked. Inspect and fix forward through Jenkins, or follow [deployment recovery](deploy/jenkins.md#release-records-and-manual-recovery). Do not clear the marker merely to start an older image. Never delete or prune release images/configuration needed for recovery.
 
 **Mac:** run from the repository:
 

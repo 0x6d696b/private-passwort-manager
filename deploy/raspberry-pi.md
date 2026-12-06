@@ -120,11 +120,11 @@ VAULT_HOST=vault.home.arpa
 VAULT_LAN_IP=192.168.50.10
 ```
 
-Recreate only the proxy using the previously defined `vault_pi` function (or the full Compose command from section 3):
+For this manual staging procedure, recreate only the proxy using the full Compose command from section 3. The Jenkins release helper in the operations guide uses saved configuration instead; for a Jenkins-managed deployment, change `/opt/private-vault/.env.pi` and deploy through Jenkins to record the new configuration.
 
 ```sh
-vault_pi up --detach --no-build --pull never proxy
-vault_pi ps
+docker compose --env-file .env.pi -p private-vault -f compose.yaml -f deploy/compose.pi.yaml up --detach --no-build --pull never proxy
+docker compose --env-file .env.pi -p private-vault -f compose.yaml -f deploy/compose.pi.yaml ps
 ```
 
 Expect `192.168.50.10:443->8443/tcp`, with no IPv6 or wildcard publication. Copy the already-exported **public** root certificate to the Mac over SSH:

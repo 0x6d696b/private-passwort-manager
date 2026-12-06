@@ -102,8 +102,29 @@ Images are tagged with the full Git commit. Both images build before stopping th
 
 If build or tests fail, running containers are untouched. If migration fails, the API stays stopped and Jenkins fails. If startup/HTTPS fails, Jenkins fails and services may be partially running. Do not blindly retry destructive recovery commands or automatically roll back an image across schema changes. Review the failed stage and container status privately, fix forward, or restore a verified backup using the recovery guide. The deployment is not atomic across services.
 
-For a compatible-schema manual image rollback, use your existing `vault_pi` commands with the previous commit's image tags in `.env.pi`, with the API stopped during any required maintenance. Automatic builds override these image tags for their own invocation only; they do not rewrite `.env.pi`. After a successful rollout, update the file's `VAULT_API_IMAGE` and `VAULT_PROXY_IMAGE` to the deployed commit tags before manual `up` commands. Retain previous images until recovery is confirmed; monitor disk rather than running global Docker prune on a host shared with Jenkins.
+## Release records and manual recovery
 
-Local tests mock Docker commands to verify deployment ordering and failure handling. On December 6, 2026, the owner confirmed that the first manually triggered Jenkins deployment succeeded and that browser sign-in, vault unlock, and existing-entry decryption worked afterward. Automatic deployment following a merge to `main` remains to be verified.
+The deployment agent automatically creates `/var/lib/private-vault-ci/releases/` with mode 0700, outside its disposable Jenkins workspace. No additional privileges or packages are needed. Do not remove it when cleaning workspaces. Resolved Compose snapshots may contain operational settings, so keep the directory private and snapshot/state files at mode 0600.
+
+After both builds, the script inspects the local linux/arm64 images and freezes a runtime Compose configuration using their exact `sha256` image IDs, without build sections. It saves a `pending` release before stopping the API. Only after migration, startup, and verified HTTPS succeed does it atomically publish `state.json` with the successful `current` release, its timestamp/commit/image IDs, the former `current` as `previous`, and no pending release. Old snapshot directories and images are retained. The first tracked success has no known previous release; it cannot reconstruct the configuration of older deployments. A second successful deployment establishes `previous`.
+
+Use the [operations guide's helper](../OPERATIONS.md#everyday-commands) for manual starts/stops/restarts and inspection:
+
+```sh
+sudo python3 scripts/deploy_pi.py --manage status
+sudo python3 scripts/deploy_pi.py --manage ps
+sudo python3 scripts/deploy_pi.py --manage logs
+sudo python3 scripts/deploy_pi.py --manage start
+```
+
+These commands use the saved runtime configuration, never the current checkout's Compose files or `.env.pi` image tags. Starts do not build, pull, or migrate. The same lock prevents overlap with Jenkins deployments. Existing low-level Compose commands remain administrator escape hatches and do not receive these protections.
+
+If migration/startup/health verification fails or the process is interrupted, the successful record stays unchanged and `pending` remains. Manual mutation commands then fail closed; `status`, `ps`, and `logs` inspect the pending deployment. A subsequent fixed Jenkins deployment can complete normally and clear the marker. A state-publication error after a healthy startup still fails the job: do not infer that the old record describes running services. Missing or corrupt state must be investigated, not replaced with guessed image tags.
+
+There is deliberately no automatic rollback across database migrations. For manual recovery, first inspect the recorded `pending` and `previous` Compose paths and review schema compatibility. To stop a failed candidate, an administrator can use `sudo docker --context default compose --env-file /dev/null -p private-vault -f /var/lib/private-vault-ci/releases/RECORDED-PENDING-PATH stop api proxy`, substituting the exact `compose` path shown in status. Preserve the data volume and restore a verified backup into a clean volume when required by the existing recovery procedure. A previous snapshot selects old binaries/configuration; it does not restore an old database. Prefer a fixed forward deployment through Jenkins to republish consistent state after recovery. Keep old images and snapshots until recovery is confirmed; monitor disk rather than using global Docker prune on the shared Pi.
+
+Once this change is merged, Jenkins establishes tracking on its next successful deployment. On the Pi, pull the updated scripts and replace any old shell shortcut with the helper in the operations guide. No manual `.env.pi` tag editing is needed for helper commands.
+
+Local tests mock Docker commands to verify deployment ordering, exact image selection, release publication, and failure handling. On December 6, 2026, the owner confirmed successful manual and automatic Jenkins deployments, with browser sign-in, vault unlock, and existing-entry decryption working. The subsequent release-tracking change requires its first live Pi deployment; local tests do not establish crash durability on the Pi's storage.
 
 References: [Jenkins Pipeline syntax](https://www.jenkins.io/doc/book/pipeline/syntax/), [Jenkins build security](https://www.jenkins.io/doc/book/security/securing-builds/), [GitHub rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets), [Compose up](https://docs.docker.com/reference/cli/docker/compose/up/).
