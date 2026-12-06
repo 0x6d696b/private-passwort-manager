@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Deploy a verified checkout using the Pi's existing project and private config."""
 import argparse
+from datetime import datetime, timezone
 import fcntl
 import ipaddress
 import json
@@ -8,9 +9,76 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 from urllib.parse import urlsplit
 
 DEPLOY_DIR = Path('/opt/private-vault')
+RELEASE_DIR = Path('/var/lib/private-vault-ci/releases')
+
+
+def write_json(path, value):
+    """Publish a complete file atomically and durably on the same filesystem."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as output:
+            temporary = Path(output.name)
+            json.dump(value, output, indent=2)
+            output.write('\n')
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+        descriptor = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def release_state():
+    path = RELEASE_DIR / 'state.json'
+    if not path.exists():
+        return {'version': 1, 'current': None, 'previous': None, 'pending': None}
+    state = json.loads(path.read_text())
+    if state.get('version') != 1:
+        raise RuntimeError('Unsupported release state version')
+    return state
+
+
+def runtime_compose(record):
+    # A recorded snapshot must stay inside the private releases directory.
+    relative = Path(record['compose'])
+    if relative.is_absolute() or '..' in relative.parts:
+        raise RuntimeError('Invalid recorded Compose path')
+    snapshot = RELEASE_DIR / relative
+    if not snapshot.resolve().is_relative_to(RELEASE_DIR.resolve()) or not snapshot.is_file():
+        raise RuntimeError('Recorded Compose snapshot is missing')
+    return ['docker', '--context', 'default', 'compose', '--env-file', '/dev/null',
+            '-p', 'private-vault', '-f', str(snapshot)]
+
+
+def manage(action):
+    with (DEPLOY_DIR / '.deploy.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        state = release_state()
+        if action == 'status':
+            print(json.dumps(state, indent=2))
+            return
+        if state['pending'] and action not in ('ps', 'logs'):
+            raise RuntimeError('An unverified deployment exists; inspect status and recover before changing services')
+        record = state['pending'] or state['current']
+        if record is None:
+            raise RuntimeError('No tracked release yet; complete a Jenkins deployment first')
+        commands = {
+            'ps': ['ps'], 'logs': ['logs', '--tail', '100', 'api', 'proxy'],
+            'start': ['up', '--detach', '--no-build', '--pull', 'never', '--wait',
+                      '--wait-timeout', '90', 'api', 'proxy'],
+            'stop': ['stop', '--timeout', '30', 'api', 'proxy'],
+            'restart': ['restart', '--timeout', '30', 'api', 'proxy'],
+        }
+        subprocess.run([*runtime_compose(record), *commands[action]], check=True, timeout=180)
 
 
 def deploy(check_only=False):
@@ -23,6 +91,10 @@ def deploy(check_only=False):
         raise RuntimeError('Missing trusted /opt/private-vault/root.crt; follow deploy/jenkins.md')
     with (DEPLOY_DIR / '.deploy.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        RELEASE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if RELEASE_DIR.is_symlink() or RELEASE_DIR.stat().st_mode & 0o077:
+            raise RuntimeError('Release directory must be private (mode 0700) and not a symlink')
+        state = release_state()
         revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
         if not re.fullmatch(r'[0-9a-f]{40,64}', revision):
             raise RuntimeError('Invalid Git revision')
@@ -56,11 +128,39 @@ def deploy(check_only=False):
             return
         # Both builds finish before touching running services. Keep previous images.
         run('build', '--pull', 'api', 'proxy')
-        run('stop', '--timeout', '30', 'api')
+        images = {}
+        for service in ('api', 'proxy'):
+            tag = resolved['services'][service]['image']
+            metadata = json.loads(subprocess.run(
+                ['docker', '--context', 'default', 'image', 'inspect', tag],
+                check=True, capture_output=True, text=True, timeout=30).stdout)[0]
+            image = metadata['Id']
+            if not re.fullmatch(r'sha256:[0-9a-f]{64}', image) or (
+                    metadata['Os'], metadata['Architecture']) != ('linux', 'arm64'):
+                raise RuntimeError('Expected a local linux/arm64 image with a sha256 ID')
+            images[service] = image
+            resolved['services'][service]['image'] = image
+            resolved['services'][service].pop('build', None)
+        directory = Path(tempfile.mkdtemp(prefix=revision + '-', dir=RELEASE_DIR))
+        snapshot = directory / 'compose.json'
+        # Compose's serialized config already escapes literal dollar signs.
+        write_json(snapshot, resolved)
+        candidate = {'commit': revision, 'images': images,
+                     'compose': str(snapshot.relative_to(RELEASE_DIR))}
+        runtime = runtime_compose(candidate)
+        subprocess.run([*runtime, 'config', '--quiet'], check=True, timeout=30)
+        # A persistent marker prevents manual starts from selecting an old binary
+        # after a migration/startup failure or process interruption.
+        state['pending'] = candidate
+        write_json(RELEASE_DIR / 'state.json', state)
+        def run_runtime(*args):
+            return subprocess.run([*runtime, *args], check=True, timeout=180)
+
+        run_runtime('stop', '--timeout', '30', 'api')
         # Do not automatically roll back binaries across a possibly changed schema.
-        run('run', '--rm', '--no-deps', '--pull', 'never', 'api', 'migrate')
-        run('up', '--detach', '--no-build', '--pull', 'never', '--wait',
-            '--wait-timeout', '90', 'api', 'proxy')
+        run_runtime('run', '--rm', '--no-deps', '--pull', 'never', 'api', 'migrate')
+        run_runtime('up', '--detach', '--no-build', '--pull', 'never', '--wait',
+                    '--wait-timeout', '90', 'api', 'proxy')
         # Trust a CA provisioned before deployment, not one supplied by the new image.
         response = subprocess.run([
             'curl', '--silent', '--show-error', '--fail', '--noproxy', '*',
@@ -71,10 +171,21 @@ def deploy(check_only=False):
             text=True, timeout=80)
         if json.loads(response.stdout) != {'status': 'ok'}:
             raise RuntimeError('Unexpected HTTPS health response')
+        candidate['verified_at'] = datetime.now(timezone.utc).isoformat()
+        write_json(RELEASE_DIR / 'state.json', {
+            'version': 1, 'current': candidate, 'previous': state['current'], 'pending': None,
+        })
         print(f'Deployed {revision}; verified HTTPS health; existing volumes preserved.')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--check', action='store_true', help='Validate configuration without deploying')
-    deploy(check_only=parser.parse_args().check)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--check', action='store_true', help='Validate configuration without deploying')
+    mode.add_argument('--manage', choices=('status', 'ps', 'logs', 'start', 'stop', 'restart'),
+                      help='Operate the recorded release without using checkout image tags')
+    arguments = parser.parse_args()
+    if arguments.manage:
+        manage(arguments.manage)
+    else:
+        deploy(check_only=arguments.check)
