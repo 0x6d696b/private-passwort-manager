@@ -6,7 +6,7 @@
 
 Open **https://vault.home.arpa/** on your home network. Example server: **192.168.50.10**. Remote access uses the router’s WireGuard VPN; connect the tunnel before opening the vault.
 
-In the browser, **Sign in with a passkey**, then unlock with your **master password**. Search titles/usernames in **Saved entries**, select an entry to edit, or choose **New password** to add one. Use **Show** only when you want to reveal a password. Save changes explicitly; the editor asks before discarding edits during normal entry switching/cancel, but locking always clears them. **Passkeys & access** explains adding a passkey and using another device. If a Google passkey is missing on iPhone, enable Chrome in AutoFill & Passwords and use the same vault hostname. The five-minute/tab-hide lock behavior is unchanged.
+In the browser, **Sign in with a passkey**, then unlock with your **master password**. Search titles/usernames in **Saved entries** and select an entry to view read-only details. **Copy** beside username/password copies that value without revealing a hidden password; clipboard contents can remain after locking. Choose **Edit entry** to change saved details or delete the entry, and **New password** to create one. Save returns to read-only details; canceling edits reloads the saved version after any discard confirmation. Use **Show** only when you want to reveal a password. Locking always clears unsaved edits and displayed fields. **Passkeys & access** explains adding a passkey and using another device. If a Google passkey is missing on iPhone, enable Chrome in AutoFill & Passwords and use the same vault hostname. The five-minute/tab-hide lock behavior is unchanged.
 
 | Location | What it contains |
 | --- | --- |

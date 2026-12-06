@@ -625,6 +625,28 @@ textarea {
 .editor h2 {
   font-size:1.4rem;
 }
+.entry-heading {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-bottom:13px;
+}
+.entry-heading h2 {
+  margin:0;
+}
+.entry-heading button {
+  flex:none;
+}
+.editor.is-readonly input,.editor.is-readonly textarea,.editor.is-readonly .input-action {
+  background:#f3f7f1;
+}
+.editor.is-readonly .input-action input {
+  background:transparent;
+}
+.editor.is-readonly .optional,.editor.is-readonly .required-note {
+  display:none;
+}
 .editor>p:not(.eyebrow):not(.field-help) {
   font-size:.83rem;
 }

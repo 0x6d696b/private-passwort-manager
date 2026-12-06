@@ -1,6 +1,6 @@
 import {publicKeyOptions,credentialJSON,generatePassword} from './auth.mjs';
 const $ = id => document.getElementById(id);
-let session, vault, editing, worker, serial=0, generation=0, pending=new Map(), busy=false, dirty=false;
+let session, vault, editing, worker, serial=0, generation=0, pending=new Map(), busy=false, dirty=false, entryMode='new';
 const form = $('entry-form');
 const status = (text,tone='info') => {$('status').textContent=text;$('status').dataset.tone=tone;};
 function stateBadge(state) {
@@ -13,15 +13,60 @@ function selectEntry() {
 function clearEditor() {
   form.reset(); form.elements.password.type='password'; $('reveal').textContent='Show';$('reveal').setAttribute('aria-pressed','false');$('reveal').setAttribute('aria-label','Show saved password');
   editing=undefined;dirty=false;form.hidden=true;$('editor-empty').hidden=false;
-  $('editor-title').textContent='New password';$('editor-mode').textContent='NEW ENTRY';
-  $('editor-help').textContent='Add the details you want to keep together.';
-  $('save-entry').textContent='Save password';$('delete-entry').hidden=true;selectEntry();
+  setEntryMode('new');selectEntry();
+}
+function updateCopyButtons() {
+  for(const name of ['username','password'])$('copy-'+name).disabled=busy||form.hidden||$('unlocked').hidden||!form.elements[name].value;
+}
+function setEntryMode(mode) {
+  entryMode=mode;
+  const viewing=mode==='view';
+  form.classList.toggle('is-readonly',viewing);
+  const placeholders={title:'e.g. GitHub',username:'name@example.com',password:'',url:'https://example.com',notes:'Anything else you need to remember'};
+  for(const name of Object.keys(placeholders)) {
+    form.elements[name].readOnly=viewing;
+    form.elements[name].placeholder=viewing?(name==='title'?'':'Not saved'):placeholders[name];
+  }
+  $('editor-mode').textContent=viewing?'READ ONLY':mode==='edit'?'EDITING ENTRY':'NEW ENTRY';
+  $('editor-title').textContent=viewing?'Entry details':mode==='edit'?'Edit password':'New password';
+  $('editor-help').textContent=viewing?'Copy the details you need, or choose Edit entry to make changes.':mode==='edit'?'Update the details below, then save your changes.':'Add the details you want to keep together.';
+  $('edit-entry').hidden=!viewing;$('save-entry').hidden=viewing;
+  $('save-entry').textContent=mode==='edit'?'Save changes':'Save password';
+  $('generate').hidden=viewing;$('generate-help').hidden=viewing;
+  $('delete-entry').hidden=mode!=='edit';$('cancel').textContent=viewing?'Close':'Cancel';
+  $('entry-save-help').textContent=viewing?'Viewing an entry does not change it.':'Your changes are encrypted in this browser before they are saved.';
+  updateCopyButtons();
 }
 function discardChanges() {return !dirty || confirm('Discard your unsaved changes?');}
 function openEditor() {
   form.hidden=false;$('editor-empty').hidden=true;selectEntry();
   if(matchMedia('(max-width: 640px)').matches)form.scrollIntoView({block:'start'});
-  form.elements.title.focus({preventScroll:true});
+  (entryMode==='view'?$('editor-title'):form.elements.title).focus({preventScroll:true});
+  updateCopyButtons();
+}
+async function openSavedEntry(id) {
+  const current=generation;
+  const fresh=await request('entries/'+id);
+  if(generation!==current)return;
+  const value=await rpc('decrypt',{entry:fresh});
+  if(generation!==current)return;
+  clearEditor();editing={id,revision:fresh.revision};
+  for(const field of ['title','username','password','url','notes'])form.elements[field].value=value[field];
+  setEntryMode('view');openEditor();
+  status('Entry opened read-only. Copy a value or choose Edit entry.');
+}
+async function copyField(name) {
+  if(busy||form.hidden||$('unlocked').hidden||!worker||!form.elements[name].value)return;
+  const current=generation;
+  try {
+    if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');
+    // Call directly from the click: some browsers require transient user activation.
+    // Never read the clipboard, reveal the password, or copy on an automatic event.
+    await navigator.clipboard.writeText(form.elements[name].value);
+    if(current===generation)status(name==='password'?'Password copied.':'Username copied.','success');
+  } catch {
+    if(current===generation)status('Could not access the clipboard. Select and copy the value manually; use Show for a hidden password.','error');
+  }
 }
 function filterEntries() {
   const query=$('search').value.trim().toLowerCase();
@@ -124,15 +169,7 @@ async function list() {
       // Keep only IDs/revisions in handlers; decrypt again when editing.
       edit.onclick=()=>run(async()=>{
         if(!discardChanges())return;
-        const fresh=await request('entries/'+row.id);
-        const value=await rpc('decrypt',{entry:fresh});
-        if(generation!==current)return;
-        clearEditor();editing={id:row.id,revision:fresh.revision};
-        for(const field of ['title','username','password','url','notes']) form.elements[field].value=value[field];
-        $('editor-title').textContent='Edit password';$('editor-mode').textContent='SAVED ENTRY';
-        $('editor-help').textContent='Update the details below, then save your changes.';
-        $('save-entry').textContent='Save changes';$('delete-entry').hidden=false;openEditor();
-        status('Entry opened. Your password is hidden until you choose Show.');
+        if(generation===current)await openSavedEntry(row.id);
       });
       li.append(edit);nodes.push(li);
     }
@@ -155,7 +192,7 @@ async function run(action,message) {
       status('No passkey was selected. Try again, or check that your password manager is enabled.','error');
     } else status(error.name==='TimeoutError'?'The request timed out. Check your connection and try again.':error.message,'error');
   }
-  finally {busy=false;for(const button of document.querySelectorAll('button'))button.disabled=false;}
+  finally {busy=false;for(const button of document.querySelectorAll('button'))button.disabled=false;updateCopyButtons();}
 }
 $('login').onclick=()=>run(async()=>{await ceremony('login');await loadSession();},'Waiting for your passkey. Follow your device’s sign-in prompt…');
 $('enroll-form').onsubmit=event=>{event.preventDefault();run(async()=>{
@@ -180,26 +217,39 @@ $('unlock-form').onsubmit=event=>{event.preventDefault();run(async()=>{
   $('lock').hidden=false;stateBadge('unlocked');
   await list();status('Vault unlocked. Choose an entry or add a new password.','success');
 },'Unlocking your vault…');};
-$('entry-form').onsubmit=event=>{event.preventDefault();run(async()=>{
+$('entry-form').onsubmit=event=>{event.preventDefault();if(entryMode==='view'||form.hidden||$('unlocked').hidden||!worker)return;run(async()=>{
   const current=generation;
   const record=Object.fromEntries(['title','username','password','url','notes'].map(name=>[name,form.elements[name].value]));
   const id=editing?.id??crypto.randomUUID();const expected=editing?.revision??0;
   const encrypted=await rpc('encrypt',{entry:id,revision:expected+1,record});
   if(generation!==current)return;
   await request('entries/'+id,'PUT',{expected_revision:expected,...encrypted});
-  clearEditor();await list();status('Password saved. Your changes are encrypted.','success');
+  if(generation!==current)return;
+  await list();if(generation!==current)return;
+  await openSavedEntry(id);if(generation!==current)return;
+  status('Password saved. Your changes are encrypted.','success');
 },'Encrypting and saving your changes…');};
-form.addEventListener('input',()=>{dirty=true;});
+form.addEventListener('input',()=>{if(entryMode!=='view')dirty=true;updateCopyButtons();});
+$('edit-entry').onclick=()=>{
+  if(busy||!editing||entryMode!=='view'||$('unlocked').hidden)return;
+  setEntryMode('edit');openEditor();status('Editing entry. Save your changes when you are done.');
+};
+$('copy-username').onclick=()=>copyField('username');
+$('copy-password').onclick=()=>copyField('password');
 $('new-entry').onclick=()=>{if(busy||!discardChanges())return;clearEditor();openEditor();status('Add an account below. Only the website or app name is required.');};
-$('generate').onclick=()=>{form.elements.password.value=generatePassword();dirty=true;status('Strong password generated. Save the entry to keep it.');};
+$('generate').onclick=()=>{if(entryMode==='view')return;form.elements.password.value=generatePassword();dirty=true;updateCopyButtons();status('Strong password generated. Save the entry to keep it.');};
 $('reveal').onclick=()=>{const show=form.elements.password.type==='password';form.elements.password.type=show?'text':'password';$('reveal').textContent=show?'Hide':'Show';$('reveal').setAttribute('aria-pressed',String(show));$('reveal').setAttribute('aria-label',show?'Hide saved password':'Show saved password');};
 $('toggle-master').onclick=()=>{const show=$('master').type==='password';$('master').type=$('confirm').type=show?'text':'password';$('toggle-master').textContent=show?'Hide':'Show';$('toggle-master').setAttribute('aria-pressed',String(show));$('toggle-master').setAttribute('aria-label',show?'Hide master password':'Show master password');};
 $('delete-entry').onclick=()=>run(async()=>{
-  if(!editing||!confirm('Delete this saved entry? This cannot be undone.'))return;
+  if(entryMode!=='edit'||!editing||!confirm('Delete this saved entry? This cannot be undone.'))return;
   await request('entries/'+editing.id,'DELETE',{expected_revision:editing.revision});
   clearEditor();await list();status('Entry deleted.','success');
 });
-$('cancel').onclick=()=>{if(discardChanges()){clearEditor();status('Editor closed.');}};
+$('cancel').onclick=()=>run(async()=>{
+  if(!discardChanges())return;
+  if(entryMode==='edit'&&editing)await openSavedEntry(editing.id);
+  else {clearEditor();status('Entry closed.');}
+});
 $('search').oninput=filterEntries;
 $('refresh').onclick=()=>run(async()=>{await list();status('Your entry list is up to date.','success');},'Refreshing your entries…');
 $('lock').onclick=()=>{lock();status('Vault locked. Enter your master password to unlock again.');};
