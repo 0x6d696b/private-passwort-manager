@@ -110,28 +110,33 @@
           <ul id="entries" class="entry-list"></ul>
         </section>
         <div class="editor-column">
-          <div id="editor-empty" class="panel editor-placeholder"><span class="empty-symbol" aria-hidden="true">↗</span><h3>A little clarity for every account</h3><p>Select an entry to view or edit its details.<br>Or choose <strong>New password</strong> to add one.</p><span class="small-badge">Encrypted before saving</span></div>
+          <div id="editor-empty" class="panel editor-placeholder"><span class="empty-symbol" aria-hidden="true">↗</span><h3>A little clarity for every account</h3><p>Select an entry to view its details.<br>Or choose <strong>New password</strong> to add one.</p><span class="small-badge">Encrypted before saving</span></div>
           <form id="entry-form" class="panel editor" hidden>
             <p id="editor-mode" class="eyebrow">NEW ENTRY</p>
-            <h2 id="editor-title">New password</h2>
+            <div class="entry-heading"><h2 id="editor-title" tabindex="-1">New password</h2><button id="edit-entry" class="primary" type="button" hidden>Edit entry</button></div>
             <p id="editor-help">Add the details you want to keep together.</p>
             <label for="entry-title">Website or app <span class="required-note">Required</span></label>
             <input id="entry-title" name="title" placeholder="e.g. GitHub" required maxlength="256" autocomplete="off">
             <label for="entry-username">Username or email <span class="optional">Optional</span></label>
-            <input id="entry-username" name="username" placeholder="name@example.com" maxlength="1024" autocomplete="off" autocapitalize="none" spellcheck="false">
+            <div class="input-action">
+              <input id="entry-username" name="username" placeholder="name@example.com" maxlength="1024" autocomplete="off" autocapitalize="none" spellcheck="false">
+              <button id="copy-username" class="input-button" type="button" aria-label="Copy username" disabled>Copy</button>
+            </div>
             <label for="entry-password">Password <span class="optional">Optional</span></label>
             <div class="input-action">
               <input id="entry-password" name="password" type="password" maxlength="4096" autocomplete="off" spellcheck="false" autocapitalize="none">
               <button id="reveal" class="input-button" type="button" aria-label="Show saved password" aria-pressed="false" aria-controls="entry-password">Show</button>
+              <button id="copy-password" class="input-button" type="button" aria-label="Copy password" disabled>Copy</button>
             </div>
             <button id="generate" class="generate-button" type="button">↻ Generate a strong password</button>
-            <p class="field-help">Generates 24 random characters. Save the entry to keep it.</p>
+            <p id="generate-help" class="field-help">Generates 24 random characters. Save the entry to keep it.</p>
             <label for="entry-url">Website address <span class="optional">Optional</span></label>
             <input id="entry-url" name="url" placeholder="https://example.com" inputmode="url" maxlength="2048" autocomplete="off" autocapitalize="none" spellcheck="false">
             <label for="entry-notes">Notes <span class="optional">Optional</span></label>
             <textarea id="entry-notes" name="notes" placeholder="Anything else you need to remember" maxlength="8192"></textarea>
             <div class="editor-actions"><button id="save-entry" class="primary">Save password</button><button id="cancel" class="secondary" type="button">Cancel</button><button id="delete-entry" class="danger" type="button" hidden>Delete entry</button></div>
-            <p class="field-help">Your changes are encrypted in this browser before they are saved.</p>
+            <p id="entry-save-help" class="field-help">Your changes are encrypted in this browser before they are saved.</p>
+            <p class="field-help">Copied values may remain on your device’s clipboard after the vault locks.</p>
           </form>
         </div>
       </div>
