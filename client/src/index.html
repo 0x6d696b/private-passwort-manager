@@ -1,13 +1,144 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Private Vault</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.mjs"></script></head>
-<body><main>
-<header><h1>Private Vault</h1><p>Passwords stay encrypted until you unlock your vault.</p></header>
-<p id="status" role="status" aria-live="polite">Checking session…</p>
-<section id="signed-out" hidden><h2>Sign in</h2><button id="login">Sign in with a passkey</button>
-<details><summary>First-time enrollment</summary><form id="enroll-form"><label>Enrollment token<input id="token" type="password" autocomplete="off" required maxlength="128"></label><button>Enroll passkey</button></form></details></section>
-<section id="signed-in" hidden><nav><button id="lock">Lock vault</button><button id="logout">Sign out</button><button id="add-passkey">Add another passkey</button></nav>
-<form id="unlock-form"><h2 id="unlock-heading">Unlock vault</h2><label>Master password<input id="master" type="password" autocomplete="off" required maxlength="1024"></label><label id="confirm-label" hidden>Confirm master password<input id="confirm" type="password" autocomplete="off" maxlength="1024"></label><button id="unlock-submit">Unlock</button><p>The master password is separate from your passkey and never leaves this browser. It cannot be reset to recover your entries.</p></form>
-<section id="unlocked" hidden><h2>Your passwords</h2><p>The vault locks after five minutes, when this tab is hidden, or when you leave this page.</p><button id="refresh">Refresh entries</button><ul id="entries"></ul>
-<form id="entry-form"><h2 id="editor-title">New entry</h2><label>Title<input name="title" required maxlength="256" autocomplete="off"></label><label>Username<input name="username" maxlength="1024" autocomplete="off"></label><label>Password<input name="password" type="password" maxlength="4096" autocomplete="off"></label><button id="generate" type="button">Generate a 24-character password</button><button id="reveal" type="button">Show password</button><label>URL<input name="url" maxlength="2048" autocomplete="off"></label><label>Notes<textarea name="notes" maxlength="8192"></textarea></label><button>Save entry</button><button id="cancel" type="button">Clear editor</button></form>
-</section></section></main></body></html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Private Vault</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+<main>
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></span>
+      <div><h1>Private Vault</h1><p>Your passwords. Your private space.</p></div>
+    </div>
+    <span id="vault-state" class="state-badge">Connecting</span>
+  </header>
+
+  <p id="status" class="status-message" role="status" aria-live="polite" aria-atomic="true">Checking your session…</p>
+
+  <section id="signed-out" class="access-layout" hidden aria-label="Sign in">
+    <div class="welcome">
+      <p class="eyebrow">A LITTLE LESS TO REMEMBER</p>
+      <h2>One place for<br>your passwords.</h2>
+      <p class="intro">Keep your accounts organized and your passwords close. Two simple steps bring you back to your vault.</p>
+      <ol class="steps">
+        <li><span class="step-number" aria-hidden="true">1</span><div><h3>Sign in with your passkey</h3><p>Use your device or password manager to confirm it’s you.</p></div></li>
+        <li><span class="step-number" aria-hidden="true">2</span><div><h3>Unlock with your master password</h3><p>This decrypts your saved entries in this browser.</p></div></li>
+      </ol>
+    </div>
+    <div class="panel sign-in-card">
+      <p class="eyebrow">STEP 1 OF 2</p>
+      <h2>Welcome back</h2>
+      <p>Use the passkey you created for this vault.</p>
+      <button id="login" class="primary wide">Sign in with a passkey <span aria-hidden="true">→</span></button>
+      <details id="passkey-help" class="help-details">
+        <summary>Can’t find your passkey?</summary>
+        <p>Choose the password manager where you saved it. On iPhone, enable that provider under AutoFill &amp; Passwords. For Google Password Manager, enable Chrome.</p>
+        <p>Use the same vault address on every device. A passkey saved for a hostname won’t work when you open the Pi’s IP address instead.</p>
+      </details>
+      <details class="help-details enrollment">
+        <summary>Setting up for the first time?</summary>
+        <p>Use the enrollment token created on your server to add your first passkey. Already have a passkey? Use sign in above.</p>
+        <form id="enroll-form">
+          <label for="token">Enrollment token</label>
+          <input id="token" type="password" autocomplete="off" required maxlength="128" spellcheck="false" autocapitalize="none">
+          <button class="secondary">Create your first passkey</button>
+        </form>
+      </details>
+    </div>
+  </section>
+
+  <section id="signed-in" hidden aria-label="Your vault">
+    <nav class="account-bar" aria-label="Account actions">
+      <span class="signed-in-note"><span aria-hidden="true">✓</span> Passkey verified</span>
+      <div class="account-actions">
+        <details id="account-settings" class="account-settings">
+          <summary>Passkeys &amp; access</summary>
+          <div class="settings-content">
+            <h3>Use your vault on another device</h3>
+            <p>A passkey can sync through your password manager. On your other device, open the same vault address, sign in, and use your master password to unlock.</p>
+            <p>You can also add a separate passkey. Sign in again first if your session is more than five minutes old. Adding a passkey locks your vault.</p>
+            <button id="add-passkey" class="secondary">Add another passkey</button>
+          </div>
+        </details>
+        <button id="lock" class="secondary" hidden>Lock vault</button>
+        <button id="logout" class="quiet">Sign out</button>
+      </div>
+    </nav>
+
+    <form id="unlock-form" class="panel unlock-card">
+      <span class="lock-illustration" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></span>
+      <p class="eyebrow">STEP 2 OF 2</p>
+      <h2 id="unlock-heading">Unlock your vault</h2>
+      <p id="unlock-description">Your passkey signed you in. Enter your master password to access your saved passwords.</p>
+      <label for="master">Master password</label>
+      <div class="input-action">
+        <input id="master" type="password" autocomplete="off" required maxlength="1024" spellcheck="false" autocapitalize="none" aria-describedby="master-help">
+        <button id="toggle-master" class="input-button" type="button" aria-label="Show master password" aria-pressed="false" aria-controls="master confirm">Show</button>
+      </div>
+      <div id="confirm-label" hidden>
+        <label for="confirm">Confirm master password</label>
+        <input id="confirm" type="password" autocomplete="off" maxlength="1024" spellcheck="false" autocapitalize="none">
+      </div>
+      <p id="master-help" class="field-help">Your master password stays in this browser.</p>
+      <p id="create-warning" class="notice" hidden>Choose a unique passphrase of at least 16 characters and keep a safe copy. It cannot be reset to recover your saved entries.</p>
+      <button id="unlock-submit" class="primary wide">Unlock vault <span aria-hidden="true">→</span></button>
+      <details class="help-details">
+        <summary>Why a separate master password?</summary>
+        <p>Your passkey controls sign-in. Your master password protects the contents of your vault, including if its stored database is exposed. We cannot recover your entries if you forget it.</p>
+      </details>
+    </form>
+
+    <section id="unlocked" hidden aria-label="Saved passwords">
+      <div class="vault-heading">
+        <div><p class="eyebrow">YOUR PRIVATE COLLECTION</p><h2>Your passwords</h2><p>Find an account, update its details, or save something new.</p></div>
+        <button id="new-entry" class="primary"><span aria-hidden="true">＋</span> New password</button>
+      </div>
+      <div class="vault-layout">
+        <section class="panel collection" aria-label="Password list">
+          <div class="collection-tools">
+            <div class="collection-heading"><h3>Saved entries <span id="entry-count" class="count">0</span></h3><button id="refresh" class="quiet compact">Refresh</button></div>
+            <label for="search" class="search-label">Search your vault</label>
+            <input id="search" type="search" placeholder="Title or username" autocomplete="off" spellcheck="false" autocapitalize="none" aria-controls="entries">
+            <p id="search-result" class="field-help" role="status" aria-live="polite"></p>
+          </div>
+          <div id="empty-state" class="empty-state" hidden><span class="empty-symbol" aria-hidden="true">＋</span><h3>A fresh start</h3><p>No passwords saved yet. Choose <strong>New password</strong> to add your first account.</p></div>
+          <div id="no-results" class="empty-state" hidden><h3>No matching entries</h3><p>Try a different title or username.</p></div>
+          <ul id="entries" class="entry-list"></ul>
+        </section>
+        <div class="editor-column">
+          <div id="editor-empty" class="panel editor-placeholder"><span class="empty-symbol" aria-hidden="true">↗</span><h3>A little clarity for every account</h3><p>Select an entry to view or edit its details.<br>Or choose <strong>New password</strong> to add one.</p><span class="small-badge">Encrypted before saving</span></div>
+          <form id="entry-form" class="panel editor" hidden>
+            <p id="editor-mode" class="eyebrow">NEW ENTRY</p>
+            <h2 id="editor-title">New password</h2>
+            <p id="editor-help">Add the details you want to keep together.</p>
+            <label for="entry-title">Website or app <span class="required-note">Required</span></label>
+            <input id="entry-title" name="title" placeholder="e.g. GitHub" required maxlength="256" autocomplete="off">
+            <label for="entry-username">Username or email <span class="optional">Optional</span></label>
+            <input id="entry-username" name="username" placeholder="name@example.com" maxlength="1024" autocomplete="off" autocapitalize="none" spellcheck="false">
+            <label for="entry-password">Password <span class="optional">Optional</span></label>
+            <div class="input-action">
+              <input id="entry-password" name="password" type="password" maxlength="4096" autocomplete="off" spellcheck="false" autocapitalize="none">
+              <button id="reveal" class="input-button" type="button" aria-label="Show saved password" aria-pressed="false" aria-controls="entry-password">Show</button>
+            </div>
+            <button id="generate" class="generate-button" type="button">↻ Generate a strong password</button>
+            <p class="field-help">Generates 24 random characters. Save the entry to keep it.</p>
+            <label for="entry-url">Website address <span class="optional">Optional</span></label>
+            <input id="entry-url" name="url" placeholder="https://example.com" inputmode="url" maxlength="2048" autocomplete="off" autocapitalize="none" spellcheck="false">
+            <label for="entry-notes">Notes <span class="optional">Optional</span></label>
+            <textarea id="entry-notes" name="notes" placeholder="Anything else you need to remember" maxlength="8192"></textarea>
+            <div class="editor-actions"><button id="save-entry" class="primary">Save password</button><button id="cancel" class="secondary" type="button">Cancel</button><button id="delete-entry" class="danger" type="button" hidden>Delete entry</button></div>
+            <p class="field-help">Your changes are encrypted in this browser before they are saved.</p>
+          </form>
+        </div>
+      </div>
+      <p class="lock-note">Your vault locks after five minutes, when you switch tabs or apps, or when you leave this page. Unsaved changes are cleared when it locks.</p>
+    </section>
+  </section>
+  <footer class="app-footer"><span>Private by design.</span><span>Your master password never leaves this browser.</span></footer>
+</main>
+</body>
+</html>

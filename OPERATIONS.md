@@ -6,6 +6,8 @@
 
 Open **https://vault.home.arpa/** on your home network. Example server: **192.168.50.10**. Remote access uses the router’s WireGuard VPN; connect the tunnel before opening the vault.
 
+In the browser, **Sign in with a passkey**, then unlock with your **master password**. Search titles/usernames in **Saved entries**, select an entry to edit, or choose **New password** to add one. Use **Show** only when you want to reveal a password. Save changes explicitly; the editor asks before discarding edits during normal entry switching/cancel, but locking always clears them. **Passkeys & access** explains adding a passkey and using another device. If a Google passkey is missing on iPhone, enable Chrome in AutoFill & Passwords and use the same vault hostname. The five-minute/tab-hide lock behavior is unchanged.
+
 | Location | What it contains |
 | --- | --- |
 | Pi: `/opt/private-vault/` | Host configuration `.env.pi`, trusted public CA `root.crt`, and deployment lock |
