@@ -125,6 +125,31 @@ There is deliberately no automatic rollback across database migrations. For manu
 
 Once this change is merged, Jenkins establishes tracking on its next successful deployment. On the Pi, pull the updated scripts and replace any old shell shortcut with the helper in the operations guide. No manual `.env.pi` tag editing is needed for helper commands.
 
-Local tests mock Docker commands to verify deployment ordering, exact image selection, release publication, and failure handling. On December 6, 2026, the owner confirmed successful manual and automatic Jenkins deployments, with browser sign-in, vault unlock, and existing-entry decryption working. The subsequent release-tracking change requires its first live Pi deployment; local tests do not establish crash durability on the Pi's storage.
+Local tests mock Docker commands to verify deployment ordering, exact image selection, release publication, and failure handling. On December 6, 2026, the owner confirmed successful manual and automatic Jenkins deployments, browser sign-in/unlock/decryption, and release tracking with both running container image IDs matching the recorded current release. These checks do not establish crash durability on the Pi's storage.
+
+## Disposable deployment failure drill
+
+The existing GitHub Actions `container-recovery` job also runs the deployment drill before a PR can merge. It runs on a GitHub-hosted runner, not the live vault Pi. To run locally with Docker Desktop/Engine available, first build browser assets, then run:
+
+```sh
+npm --prefix client ci --ignore-scripts
+npm --prefix client run build
+python3 scripts/validate_containers.py --deployment
+```
+
+Add `--recovery --resilience` to run the same combined checks as CI (`age` is required for encrypted recovery). The validator uses Docker's `default` context explicitly, a random `vault-validation-...` project, fresh project-scoped volumes, an unused loopback HTTPS port, an unused Docker subnet, and temporary release records. Isolation checks reject the live project name, external resources, non-project volume/network names, host mounts, and explicit container names. Production `/opt/private-vault` configuration, release records, and vault volumes are never selected. Cleanup removes only that disposable project and its volumes; it does not prune images or other Docker resources. A forced termination of the validator may leave its test resources for manual inspection.
+
+The drill uses the same image-build gate and release-activation functions as production. It establishes a baseline with synthetic encrypted records, then exercises:
+
+- An invalid Dockerfile: actual build failure leaves the existing container ID/start time, release record, and data unchanged.
+- A migration command exiting unsuccessfully: the API stays stopped and the release remains pending.
+- An invalid server command: startup fails without publishing the candidate as successful.
+- An untrusted HTTPS CA: certificate verification fails even with a running API/proxy.
+
+After each activation failure, manual mutation helpers must refuse to run. A forward deployment of the known-good fixture must preserve the previous successful release, clear pending state, serve verified HTTPS, reject unauthenticated access, and retain the complete synthetic vault state. Failure injection is confined to disposable Compose configurations; no failure switches are exposed by the production CLI.
+
+The report is `.validation/deployment-latest.json`, with the overall result, checks, isolated project, and cleanup result. A passing drill does not test destructive schema migrations, production credentials, host power loss, or a Jenkins process/controller outage. The failing migration fixture exits before changing the schema; schema rollback still requires a reviewed migration/restore plan.
+
+Verified locally on December 6, 2026 using Docker Desktop on ARM64 with the reviewed base-image digests from `.env.pi.example`: the deployment-only drill passed all 17 checks, and the combined deployment/encrypted-recovery/resilience drill passed all 27 checks. Both reported successful cleanup. All 64 Python tests and eight client tests also passed. GitHub-hosted execution of the expanded check remains to be verified after pushing the change.
 
 References: [Jenkins Pipeline syntax](https://www.jenkins.io/doc/book/pipeline/syntax/), [Jenkins build security](https://www.jenkins.io/doc/book/security/securing-builds/), [GitHub rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets), [Compose up](https://docs.docker.com/reference/cli/docker/compose/up/).
