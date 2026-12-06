@@ -22,7 +22,7 @@ The age recovery passphrase decrypts backups. The **vault master password** decr
 
 ## Everyday commands
 
-For automatic deployment of `main` using the existing Jenkins controller, follow [Jenkins setup](deploy/jenkins.md). Provision the existing trusted public HTTPS CA at `/opt/private-vault/root.crt` before the first pipeline run. The dedicated Pi agent validates configuration, tests and builds before stopping the API, migrates while stopped, then recreates both containers and verifies HTTPS against that CA. Named volumes are preserved. Protect GitHub `main` with required checks and keep Jenkins administration private. The owner verified automatic deployment after a merge to `main`, plus browser login/unlock/decryption, on December 6, 2026. Release tracking below is a subsequent change and still requires its first Pi deployment.
+For automatic deployment of `main` using the existing Jenkins controller, follow [Jenkins setup](deploy/jenkins.md). Provision the existing trusted public HTTPS CA at `/opt/private-vault/root.crt` before the first pipeline run. The dedicated Pi agent validates configuration, tests and builds before stopping the API, migrates while stopped, then recreates both containers and verifies HTTPS against that CA. Named volumes are preserved. Protect GitHub `main` with required checks and keep Jenkins administration private. The owner verified automatic deployment after a merge to `main`, browser login/unlock/decryption, and release tracking with matching running image IDs on December 6, 2026.
 
 **Pi:** pull the current repository and define this shortcut in each new terminal. Your source checkout may remain under `/home/pi`; it is separate from `/opt/private-vault` configuration:
 
@@ -53,6 +53,8 @@ Memory ceilings should be `268435456` (API, 256 MiB) and `201326592` (proxy, 192
 The helper takes one action (`status`, `ps`, `logs`, `start`, `stop`, or `restart`), with no extra Compose options. It shares the deployment lock and uses saved configuration with exact local image IDs, independent of stale `.env.pi` image tags and checkout changes. Use this helper instead of old `vault_pi up` shortcuts. It becomes usable after the first successful tracked deployment; the next success retains that release as `previous`. Existing deployments are not retroactively recorded. After manual start/restart, verify HTTPS and browser access again.
 
 `status` shows `current`, `previous`, and `pending`. If `pending` is present, deployment may have changed the schema or left services partially running: `status`, `ps`, and `logs` remain available, but manual start/stop/restart is blocked. Inspect and fix forward through Jenkins, or follow [deployment recovery](deploy/jenkins.md#release-records-and-manual-recovery). Do not clear the marker merely to start an older image. Never delete or prune release images/configuration needed for recovery.
+
+Before merging deployment changes, the GitHub-hosted `container-recovery` check runs a [disposable failure/recovery drill](deploy/jenkins.md#disposable-deployment-failure-drill). To repeat locally after building browser assets, run `python3 scripts/validate_containers.py --deployment` with Docker available. It deliberately breaks only test builds/containers and writes `.validation/deployment-latest.json`; never inject faults into the live project. See the report for the result and cleanup status.
 
 **Mac:** run from the repository:
 

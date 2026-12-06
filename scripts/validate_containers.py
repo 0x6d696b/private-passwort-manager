@@ -7,6 +7,7 @@ import http.client
 import ipaddress
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import sqlite3
@@ -22,6 +23,9 @@ HOST = "vault.validation.test"
 
 
 def command(args, *, check=True, capture=False, env=None, input=None):
+    # Release activation uses this context too; never split a drill across daemons.
+    if args[0] == 'docker':
+        args = ['docker', '--context', 'default', *args[1:]]
     result = subprocess.run(args, cwd=ROOT, check=check, env=env, input=input,
                             stdout=subprocess.PIPE if capture else None,
                             stderr=subprocess.PIPE if capture else None)
@@ -92,6 +96,7 @@ def require(condition, message):
 
 
 def validate_isolation(model, project):
+    require(re.fullmatch(r'vault-validation-[0-9a-f]{12}', project), "not a disposable validation project")
     require(model.get("name") == project, "unexpected Compose project")
     require(set(model["services"]) == {"api", "proxy"}, "unexpected services")
     for section in ("volumes", "networks"):
@@ -111,6 +116,7 @@ def main():
     parser.add_argument("--caddy-image", default="caddy:2")
     parser.add_argument("--recovery", action="store_true", help="also validate age-encrypted backup and disaster recovery")
     parser.add_argument("--resilience", action="store_true", help="also run bounded HTTPS load and forced API termination checks")
+    parser.add_argument("--deployment", action="store_true", help="also exercise failed deployment and forward recovery")
     args = parser.parse_args()
     if args.recovery:
         from recovery_validation import prerequisites
@@ -121,7 +127,7 @@ def main():
             "browser assets missing: run npm ci --ignore-scripts && npm run build in client/ first")
     command(["python3", "scripts/verify_vendor.py"])
     os.umask(0o077)
-    report = {"started_at": datetime.now(timezone.utc).isoformat(), "checks": [], "passed": False, "recovery": args.recovery, "resilience": args.resilience}
+    report = {"started_at": datetime.now(timezone.utc).isoformat(), "checks": [], "passed": False, "recovery": args.recovery, "resilience": args.resilience, "deployment": args.deployment}
     project = "vault-validation-" + uuid.uuid4().hex[:12]
     report["project"] = project
     if args.recovery:
@@ -241,7 +247,7 @@ assert os.getuid() == 10001
 """
             run("exec", "-T", "api", "python3", "-c", permissions)
             passed("database and enrollment file ownership and permissions")
-            if args.recovery or args.resilience:
+            if args.recovery or args.resilience or args.deployment:
                 from recovery_validation import SEED_FIXTURE
                 run("exec", "-T", "api", "python3", "-c", SEED_FIXTURE)
                 passed("synthetic vault entries and a deletion tombstone prepared")
@@ -253,6 +259,11 @@ assert os.getuid() == 10001
                 require(database.execute("PRAGMA integrity_check").fetchone() == ("ok",), "snapshot integrity failed")
                 require(database.execute("SELECT count(*) FROM accounts").fetchone() == (1,), "snapshot account missing")
             passed("consistent snapshot runs inside hardened API container")
+            if args.deployment:
+                from deployment_validation import exercise as deployment_exercise
+                deployment_exercise(command, run, container, model, project, temporary,
+                                    snapshot, lambda: eventually(healthy), port, context,
+                                    request, passed, validate_isolation)
             if args.recovery:
                 from recovery_validation import restore_container
                 restore_container(command, run, model, config, project, temporary, snapshot, passed, validate_isolation, lambda: eventually(healthy))
@@ -307,6 +318,8 @@ assert os.getuid() == 10001
                 (results / "resilience-latest.json").write_text(json.dumps(report, indent=2) + "\n")
             if args.recovery:
                 (results / "recovery-latest.json").write_text(json.dumps(report, indent=2) + "\n")
+            if args.deployment:
+                (results / "deployment-latest.json").write_text(json.dumps(report, indent=2) + "\n")
             (results / "containers-latest.json").write_text(json.dumps(report, indent=2) + "\n")
     require(report["cleanup_succeeded"], "validation project cleanup failed; see report")
     print("Container validation passed. Report: .validation/containers-latest.json")

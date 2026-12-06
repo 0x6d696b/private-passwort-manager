@@ -12,7 +12,7 @@ SPEC.loader.exec_module(validation)
 
 class IsolationTests(unittest.TestCase):
     def setUp(self):
-        self.project = "vault-validation-example"
+        self.project = "vault-validation-0123456789ab"
         self.model = {
             "name": self.project,
             "services": {
@@ -49,6 +49,13 @@ class IsolationTests(unittest.TestCase):
         self.model["networks"]["backend"]["name"] = "production_backend"
         with self.assertRaises(RuntimeError):
             validation.validate_isolation(self.model, self.project)
+
+    def test_live_project_is_rejected_even_when_resource_names_match(self):
+        self.model['name'] = 'private-vault'
+        self.model['volumes']['vault_data']['name'] = 'private-vault_vault_data'
+        self.model['networks']['backend']['name'] = 'private-vault_backend'
+        with self.assertRaises(RuntimeError):
+            validation.validate_isolation(self.model, 'private-vault')
 
 
 if __name__ == "__main__":

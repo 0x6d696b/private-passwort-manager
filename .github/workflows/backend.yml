@@ -54,5 +54,5 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm run build
-      - name: Encrypted backup and disposable container recovery
-        run: python3 scripts/validate_containers.py --recovery --resilience
+      - name: Encrypted backup, failed deployment, and disposable container recovery
+        run: python3 scripts/validate_containers.py --recovery --resilience --deployment
